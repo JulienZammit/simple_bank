@@ -15,6 +15,7 @@ func (r UserRoutes) Setup() {
 	users := r.requestHandler.Gin.Group("/users")
 	users.POST("", r.controller.CreateUser)
 	users.POST("/login", r.controller.LoginUser)
+	users.POST("/logout", r.controller.LogoutUser)
 }
 
 func NewUserRoutes(

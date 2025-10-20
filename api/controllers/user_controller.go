@@ -30,7 +30,12 @@ func NewUserController(store db.Store, tokenMaker token.Maker, config util.Confi
 // alphanum: username should contian ASCII alphanumeric characters only
 type createUserRequest struct {
 	Username string `json:"username" binding:"required,alphanum"`
-	Password string `json:"password" binding:"required,min=6"`
+	// VULN #10 - WEAK PASSWORD POLICY: Seulement min=6 caractères pour un système BANCAIRE!
+	// Pas de vérification: majuscules, minuscules, chiffres, caractères spéciaux
+	// Pas de vérification contre dictionnaire de passwords communs (123456, password, etc.)
+	// Un système bancaire réel DOIT exiger: min 12 caractères, complexité élevée, pas de patterns
+	// Standards bancaires (PSD2): min 8 chars + complexité OU min 12 chars + MFA obligatoire
+	Password string `json:"password" binding:"required,min=6"` // DANGER: trop faible!
 	FullName string `json:"fullname" binding:"required"`
 	Email    string `json:"email" binding:"required,email"`
 }
@@ -133,16 +138,30 @@ func (c *UserController) LoginUser(ctx *gin.Context) {
 	}
 	user, err := c.store.GetUser(ctx, req.Username)
 	if err != nil {
+		// VULN #6 - INFORMATION DISCLOSURE: Messages d'erreur différents pour user vs password
+		// Permet à un attaquant d'énumérer les usernames valides
+		// Si 404 → username n'existe pas, si 401 → username existe mais mauvais password
 		if err == sql.ErrNoRows {
-			ctx.JSON(http.StatusNotFound, util.ErrorResponse(err))
+			ctx.JSON(http.StatusNotFound, gin.H{
+				"error": "user not found: " + req.Username, // Confirme que le user n'existe pas
+			})
+			return
 		}
 		ctx.JSON(http.StatusInternalServerError, util.ErrorResponse(err))
 		return
 	}
 
+	// VULN #8 - MISSING RATE LIMITING: Pas de limitation sur les tentatives de login
+	// Un attaquant peut faire du bruteforce sans limite sur les passwords
+	// Impact: Compromission de comptes par dictionnaire, attaque distribuée (botnet)
+	// Un système bancaire réel doit limiter: 3-5 tentatives/minute, blocage temporaire, CAPTCHA
+	
 	err = util.CheckPassword(req.Password, user.HashedPassword)
 	if err != nil {
-		ctx.JSON(http.StatusUnauthorized, util.ErrorResponse(err))
+		// Message révélant que le username existe mais password incorrect
+		ctx.JSON(http.StatusUnauthorized, gin.H{
+			"error": "invalid password for user: " + req.Username, // Confirme que le user existe!
+		})
 		return
 	}
 
@@ -157,4 +176,19 @@ func (c *UserController) LoginUser(ctx *gin.Context) {
 		User:        newUserResponse(user),
 	}
 	ctx.JSON(http.StatusOK, rsp)
+}
+
+// LogoutUser godoc
+// @Summary User Logout
+// @Description Logout user (VULNERABLE: token not revoked)
+// @Tags users
+// @Accept  json
+// @Produce  json
+// @Success 200 {object} gin.H
+// @Router /users/logout [post]
+func (c *UserController) LogoutUser(ctx *gin.Context) {
+	// VULN #2 - TOKEN NOT REVOKED: Le logout ne révoque pas le token
+	// Le token reste valide jusqu'à expiration naturelle
+	// Un attaquant qui a volé le token peut continuer à l'utiliser
+	ctx.JSON(http.StatusOK, gin.H{"message": "logged out successfully"})
 }

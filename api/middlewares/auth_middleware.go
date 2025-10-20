@@ -47,6 +47,12 @@ func (m AuthMiddleware) Handler() gin.HandlerFunc {
 			ctx.AbortWithStatusJSON(http.StatusUnauthorized, util.ErrorResponse(err))
 			return
 		}
+		
+		// VULN #2 - SESSION FIXATION: Pas de vérification si le token est révoqué
+		// Un token volé reste valide jusqu'à expiration même après logout/changement password
+		// Dans un vrai système bancaire, il faudrait vérifier contre une blacklist ou session store
+		// Problème: Un attaquant qui vole le token peut l'utiliser pendant toute sa durée de vie
+		
 		ctx.Set(constants.AuthPayloadKey, payload)
 		ctx.Next()
 	}

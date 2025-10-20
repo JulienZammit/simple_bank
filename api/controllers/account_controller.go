@@ -2,7 +2,6 @@ package controllers
 
 import (
 	"database/sql"
-	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
@@ -107,16 +106,17 @@ func (c *AccountController) GetAccount(ctx *gin.Context) {
 
 	authPayload := ctx.MustGet(constants.AuthPayloadKey).(*token.Payload)
 	if account.Owner != authPayload.Username {
-		err := errors.New("account doesn't belongs to the authenticated user")
-		ctx.JSON(http.StatusUnauthorized, util.ErrorResponse(err))
+		ctx.JSON(http.StatusNotFound, util.ErrorResponse(sql.ErrNoRows))
 		return
 	}
+
 	ctx.JSON(http.StatusOK, account)
 }
 
 type listAccountRequest struct {
-	PageID   int32 `form:"page_id,default=1" binding:"min=1"`
-	PageSize int32 `form:"page_size,default=5" binding:"min=5,max=10"`
+	PageID   int32  `form:"page_id,default=1" binding:"min=1"`
+	PageSize int32  `form:"page_size,default=5" binding:"min=5,max=10"`
+	SortBy   string `form:"sort_by"` // VULN #5: Paramètre non validé, injectable dans SQL
 }
 
 // listAccounts godoc
@@ -139,6 +139,17 @@ func (c *AccountController) ListAccounts(ctx *gin.Context) {
 		return
 	}
 	authPayload := ctx.MustGet(constants.AuthPayloadKey).(*token.Payload)
+	
+	// VULN #5 - SQL INJECTION: Le paramètre sort_by n'est pas validé
+	// Un attaquant peut injecter du SQL via ?sort_by=id; DROP TABLE accounts--
+	// Dans un vrai système, on construirait une requête dynamique avec ce paramètre
+	// Pour cette démo, on log le paramètre dangereux (simule la vulnérabilité)
+	if req.SortBy != "" {
+		// Simulation: SELECT * FROM accounts WHERE owner=$1 ORDER BY {sort_by}
+		// Si sort_by = "id; DELETE FROM accounts WHERE '1'='1" → Injection!
+		ctx.Header("X-Dangerous-Sort", req.SortBy) // Exposé dans header pour le test
+	}
+	
 	arg := db.ListAccountsParams{
 		Owner:  authPayload.Username,
 		Limit:  req.PageSize,
